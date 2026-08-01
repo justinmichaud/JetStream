@@ -30,6 +30,17 @@ const measureTotalTimeAsSubtest = false; // Once we move to preloading all resou
 const defaultIterationCount = 120;
 const defaultWorstCaseCount = 4;
 
+function supportsWasmSIMD() {
+    if (typeof WebAssembly === "undefined")
+        return false;
+    return WebAssembly.validate(new Uint8Array([
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+        0x03, 0x02, 0x01, 0x00,
+        0x0a, 0x09, 0x01, 0x07, 0x00, 0x41, 0x00, 0xfd, 0x0f, 0x1a, 0x0b,
+    ]));
+}
+
 if (!JetStreamParams.prefetchResources && isInBrowser) {
     console.warn("Disabling resource prefetching! All compressed files must have been decompressed using `npm run decompress`");
 }
@@ -2596,7 +2607,7 @@ let BENCHMARKS = [
         },
         iterations: 30,
         allowUtf16: true,
-        tags: ["default", "Wasm", "transformersjs"],
+        tags: ["default", "Wasm", "WasmSIMD", "transformersjs"],
     }),
     new AsyncBenchmark({
         name: "transformersjs-whisper-wasm",
@@ -2624,7 +2635,7 @@ let BENCHMARKS = [
         iterations: 5,
         worstCaseCount: 1,
         allowUtf16: true,
-        tags: ["Wasm", "transformersjs"],
+        tags: ["Wasm", "WasmSIMD", "transformersjs"],
     }),
     new AsyncWasmLegacyBenchmark({
         name: "tfjs-wasm",
@@ -3219,9 +3230,13 @@ function processTestList(testList) {
     for (let name of benchmarkNames) {
         name = name.toLowerCase();
         if (benchmarksByTag.has(name))
-            benchmarks = benchmarks.concat(findBenchmarksByTag(name));
+            benchmarks = benchmarks.concat(findBenchmarksByTag(name, unsupportedFeatureTags));
         else
             benchmarks.push(findBenchmarkByName(name));
+    }
+    for (const benchmark of benchmarks) {
+        if (benchmark.hasAnyTag(...unsupportedFeatureTags))
+            throw new Error(`${benchmark.name} needs a feature this engine does not implement: ${unsupportedFeatureTags.join(", ")}`);
     }
     return benchmarks;
 }
@@ -3253,10 +3268,14 @@ function findBenchmarksByTag(tag, excludeTags) {
 
 
 let benchmarks = [];
+const unsupportedFeatureTags = [];
 const defaultDisabledTags = [];
 // FIXME: add better support to run Worker tests in shells.
 if (!isInBrowser)
     defaultDisabledTags.push("WorkerTests");
+
+if (!supportsWasmSIMD())
+    unsupportedFeatureTags.push("WasmSIMD");
 
 if (JetStreamParams.testList.length) {
     benchmarks = processTestList(JetStreamParams.testList);
